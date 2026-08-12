@@ -318,7 +318,59 @@ class WXPusherProvider(NotificationProvider):
         except Exception as e:
             logging.error(f"Error sending WXPusher notification: {e}")
             return False
+class ServerChanProvider(NotificationProvider):
+    """Server酱（ServerChan Turbo / SCT）推送渠道"""
+    MAX_BYTES = 32_000          # Server酱单条建议不超过约 32KB，预留余量
+    CONTENT_KEYS = ['summary_text', 'summary_html', 'html_lite', 'html_full']  # 优先纯文本摘要
 
+    def __init__(self, send_key: str):
+        self.send_key = (send_key or "").strip()
+
+    def send(self, title, context):
+        import requests
+        import re
+
+        if not self.send_key:
+            logging.warning("Server酱 SendKey 为空，跳过推送")
+            return False
+
+        content = self.select_content(context)
+        # Server酱更适合 Markdown/纯文本，简单去一下 HTML 标签（可选）
+        if content and "<" in content and ">" in content:
+            # 粗略去标签，保留换行
+            text = re.sub(r"<br\s*/?>", "\n", content, flags=re.I)
+            text = re.sub(r"</p>", "\n", text, flags=re.I)
+            text = re.sub(r"<[^>]+>", "", text)
+            content = text.strip()
+
+        # 兼容 SCT（Turbo）和 SC3
+        match = re.match(r"sctp(\d+)t", self.send_key)
+        if match:
+            num = match.group(1)
+            url = f"https://{num}.push.ft07.com/send/{self.send_key}.send"
+        else:
+            url = f"https://sctapi.ftqq.com/{self.send_key}.send"
+
+        data = {
+            "title": title[:100] if title else "雨云签到通知",  # 标题不宜过长
+            "desp": content or title,
+        }
+
+        try:
+            logging.info(f"Sending Server酱 notification: {title} ({len((content or '').encode('utf-8'))} bytes)")
+            response = requests.post(url, data=data, timeout=15)
+            result = response.json() if response.content else {}
+            # Turbo 成功一般是 code == 0
+            if result.get("code") == 0 or response.status_code == 200:
+                logging.info("Server酱 notification sent successfully")
+                return True
+            else:
+                logging.error(f"Server酱 notification failed: {result}")
+                return False
+        except Exception as e:
+            logging.error(f"Error sending Server酱 notification: {e}")
+            return False
+            
 class DingTalkProvider(NotificationProvider):
     """钉钉机器人推送渠道"""
     MAX_BYTES = 18_000     # ~2 万字限额（预留 10% 安全余量）
