@@ -1,16 +1,16 @@
-# Rainyun-Qiandao-v2.3 (Selenium)
+# Rainyun-Qiandao-v3.2 (Selenium)
 
 **🐳 容器化部署，内置定时任务**
 
-**v2.3 版本更新！**
+**v3.2 版本更新！适配雨云积分任务改版（签到按钮变为“去签到”+ 弹窗二次确认）**
 
 **雨云签到工具 容器化部署后可实现每日自动签到~**
 
 众所周知，雨云为了防止白嫖加入了TCaptcha验证码，但主包对JS逆向一窍不通，纯请求的方法便走不通了。
 
-因此只能曲线救国，使用 **Selenium+ddddocr** 来模拟真人操作。
+因此只能曲线救国，使用 **Selenium+OpenCV** 来模拟真人操作。
 
-经不严谨测试，目前的方案验证码识别率高达**48.3%**，不过多次重试最终也能通过验证，那么目的达成！
+经不严谨测试，目前的方案验证码识别率高达**~~48.3%~~ 99%**~~，不过多次重试最终也能通过验证，那么目的达成~~！
 
 **本分支特色功能：**
 
@@ -107,6 +107,7 @@ cp .env.example .env
 | 变量名              | 说明                                                                  | 默认值          |
 | ------------------- | --------------------------------------------------------------------- | --------------- |
 | `SCREENSHOT_MODE` | 截图嵌入策略：`all` 全部 / `failed_only` 仅失败 / `none` 无截图 | `failed_only` |
+| `SCREENSHOT_QUALITY` | 截图 JPEG 质量上限（10-100），实际只会更低：逐档下调取画质仍达标的最低档，设得很低时等同固定质量 | `35` |
 | `TINYPNG_API_KEY` | [TinyPNG](https://tinypng.com/developers) API Key（每月免费 500 次）   | 不填则本地压缩  |
 
 </details>
@@ -269,6 +270,27 @@ http://192.168.1.1:8080
 
 ## 更新日志
 
+### 2026-11-26 (v3.2)
+
+- 感谢 @zizaiweiwo 在 [issue #3](https://github.com/LeapYa/Rainyun-Qiandao/issues/3) 反馈页面改动并指出新按钮结构，本次修复据此定位
+- 修复雨云积分任务改版导致的签到失败：每日签到由 `<a>领取奖励</a>` 改为 `button.daily-check-in-task`（文字“去签到 / 已完成”），点击后需在弹窗内再点“500 积分”才触发验证码。新版按“点任务按钮 → 点弹窗奖励 → 识别验证码 → 等待已领取”执行，旧结构继续兼容，页面灰度期间不漏签
+- 修复改版后积分节点读取失败被误判为签到失败：积分读不到时记 0 并继续，签到结果以按钮/弹窗状态为准
+- 验证码轮询不再只依赖旧版 `div#t_verify` 加载框，改为检测实际可见的验证码 iframe，兼容慢网络下弹窗迟到
+
+### 2026-09-24 (v3.1)
+
+- 新增仓库保活机制：GitHub 规定公开仓库 60 天无 commit 推送会自动禁用 scheduled workflow（每日签到运行不算仓库活动，照样被掐）。`daily-checkin.yml` 新增保活步骤，每次运行时检测最后一次提交距今天数，≥45 天（留 15 天缓冲）时自动推送一个轻量 keepalive 提交（写 `.github/keepalive.txt` 时间戳，带 `[skip ci]` 不触发递归），<45 天则跳过。该步骤 `if: always()`，签到失败也会执行；workflow 新增 `permissions: contents: write` 授权推送
+- 新增 Fork 自动同步上游：`sync-upstream.yml` 每天北京时间 6:30（签到前 15 分钟）检查上游，有新提交自动合并推送到 Fork 的 main；冲突时优先保留本地修改，其余上游变更照常合入；在上游仓库自身自动跳过。此后 Fork 用户无需再手动 Sync fork
+- 修正脚本启动横幅版本号：2.3 → 3.1（v3.0 发布时漏改）
+
+### 2026-09-01 (v3.0)
+
+- 验证码识别切换为纯算法方案（ICR）：黑色区域阈值分割 + 多角度模板匹配 + 贪心冲突消解，一次识别全部目标，替代 ddddocr；`requirements.txt` 移除 ddddocr，解除 Python <3.13 上限与 onnxruntime 的 glibc 强绑定（Alpine 下可用 apk 安装 opencv/numpy 运行）
+- 修复 Actions 偶发页面卡住：页面加载策略改为 `eager`（DOMContentLoaded 即返回），跨太平洋慢子资源挂起不再导致 `driver.get()` 卡满超时；新增 `safe_get` 容错跳转，超时后页面实际已就绪则继续流程，不再误判为连接失败
+- 修复诊断函数缺失 `import json`/`import requests` 导致页面超时诊断实际失效
+- 修复 ChromeDriver 版本错位：`/usr/bin/chromedriver` 固定路径仅限 Docker 使用，Actions 等环境改由 Selenium Manager 自动对齐版本
+- 截图压缩优化：压缩实现从 Pillow 切换到项目已有依赖 OpenCV，不为压缩单独引入新依赖；新增 `SCREENSHOT_QUALITY` 配置（默认 35，语义为质量上限），自适应搜索取逐通道 SSIM ≥ 0.95 的最低档，体积不超过所设质量的固定编码；色度 4:4:4 不降采样，修复彩色状态文字渗色；启用 JPEG 优化霍夫曼表与渐进式编码
+
 ### 2026-08-10
 
 - 修复登录按钮 `StaleElementReferenceException`：填账号密码可能触发 Vue 重渲染导致 `login_button` 引用失效，改为填完后重新获取按钮再点击；同时 `visibility_of_element_located` 改为 `element_to_be_clickable` 确保 `enabled` 状态
@@ -363,6 +385,8 @@ http://192.168.1.1:8080
 
 网页加载缓慢导致元素未及时渲染。可尝试延长超时等待时间，或更换连接性更好的国内主机。
 
+若日志显示“未找到签到入口”且按钮文字变为“去签到”，说明雨云页面已改版，请将代码更新到 v3.2 及以上。
+
 ### Q: Fork 后定时任务不执行？
 
 GitHub 对 Fork 仓库的定时任务有限制，需要手动激活：
@@ -371,9 +395,17 @@ GitHub 对 Fork 仓库的定时任务有限制，需要手动激活：
 2. 点击 **I understand my workflows, go ahead and enable**
 3. 首次需要手动触发一次运行，之后定时任务才会生效
 
+另外注意：GitHub 规定**公开仓库 60 天内没有 commit 推送，会自动禁用 scheduled workflow**（定时签到每天在跑也不算"仓库活动"，只有提交才算）。被禁用前 GitHub 会发邮件提醒，届时到 Actions 页面手动 **Enable** 即可恢复。本项目已内置仓库保活机制（最后提交距今 ≥45 天时自动推送 keepalive 提交），只要定时任务还在正常运行就不会触线；若你的 Fork 停用过，手动 Enable 一次后保活机制会继续生效。
+
+### Q: Fork 后还需要手动 Sync fork 获取更新吗？
+
+v3.1 起不需要。仓库内置「同步上游仓库」workflow，每天北京时间 6:30 自动检查上游并合并更新到你的 Fork（你本地的修改在冲突时优先保留）。唯一的例外：v3.1 之前 Fork 的老仓库还没有这个 workflow，需手动 Sync fork 一次把 v3.1 拉下来，之后即全自动。
+
 ## 致谢
 
 本项目基于 [Rainyun-Qiandao](https://github.com/SerendipityR-2022/Rainyun-Qiandao) 开发，感谢原作者的开源贡献。
+
+验证码识别模块（ICR）移植自上游仓库，其思路源自 [RainyunCheckIn@FalseHappiness](https://github.com/FalseHappiness/RainyunCheckIn)，在此一并感谢。
 
 > [!NOTE]
 > **免责声明与致谢**
