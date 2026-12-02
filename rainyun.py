@@ -2513,6 +2513,11 @@ def wait_captcha_or_modal(driver, timeout):
     return "none"
 
 
+def escape_log_text(text):
+    """把换行/制表符转义成字面量，页面多行文案进日志时保持单行且保留换行信息。"""
+    return text.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+
 def pick_reward_button(driver, choice, timeout, logger_adapter):
     """在签到弹窗里按 DAILY_REWARD 选择奖励按钮，返回 (按钮, 是否命中配置文案)。
 
@@ -2547,9 +2552,86 @@ def pick_reward_button(driver, choice, timeout, logger_adapter):
     except Exception:
         pass
     logger_adapter.warning(
-        f"签到弹窗里没有匹配「{'/'.join(keywords)}」的奖励，回退到第一个按钮（{first_text}）"
+        f"签到弹窗里没有匹配 {'/'.join(keywords)} 的奖励，回退到第一个按钮（{escape_log_text(first_text)}）"
     )
     return wait.until(EC.element_to_be_clickable(buttons[0])), False
+
+
+def click_cap_trigger(driver, wait_seconds, logger_adapter):
+    """点击 Cap 验证组件的触发按钮（雨云 2026-12 起为点击触发模式）。
+
+    Cap widget 是 <cap-widget> 自定义元素 + open shadow DOM，触发按钮在
+    shadowRoot 的 .captcha-trigger（role=button），点击它才开始 PoW 计算；
+    widget 就绪前带 disabled 属性。隐形自动模式（旧行为）没有该按钮——等
+    wait_seconds 秒仍找不到就返回 False，按原流程继续，两种模式兼容。
+
+    点击用 JS 在 shadowRoot 内直接调用，避免 widget 重渲染导致元素 stale。
+    """
+    modules = import_selenium_modules()
+    By = modules['By']
+    CLICK_JS = """
+        const host = arguments[0];
+        const root = host.shadowRoot;
+        if (!root) return 'no-shadow-root';
+        const t = root.querySelector('.captcha-trigger');
+        if (!t) return 'no-trigger';
+        if (t.hasAttribute('disabled')) return 'disabled';
+        t.click();
+        return 'clicked';
+    """
+    deadline = time.time() + wait_seconds
+    last_state = None
+    while time.time() < deadline:
+        widgets = []
+        try:
+            widgets = driver.find_elements(By.CSS_SELECTOR, "cap-widget")
+        except Exception:
+            pass
+        for w in widgets:
+            try:
+                last_state = driver.execute_script(CLICK_JS, w)
+            except Exception as exc:
+                last_state = f"error:{type(exc).__name__}"
+            if last_state == "clicked":
+                logger_adapter.info("已点击 Cap 点击验证按钮，等待 PoW 计算")
+                return True
+        time.sleep(0.4)
+
+    # 兼容 widget 被嵌进 iframe 的情况
+    try:
+        iframe_count = len(driver.find_elements(By.TAG_NAME, "iframe"))
+        for idx in range(iframe_count):
+            driver.switch_to.default_content()
+            driver.switch_to.frame(idx)
+            for w in driver.find_elements(By.CSS_SELECTOR, "cap-widget"):
+                try:
+                    state = driver.execute_script(CLICK_JS, w)
+                except Exception:
+                    state = None
+                if state == "clicked":
+                    logger_adapter.info("已点击 iframe 内的 Cap 点击验证按钮，等待 PoW 计算")
+                    return True
+    except Exception:
+        pass
+    finally:
+        try:
+            driver.switch_to.default_content()
+        except Exception:
+            pass
+
+    # 找不到按钮：输出页面现状，便于判断是新结构还是隐形模式
+    diag = {"cap-widget": 0, "trigger_state": last_state or "无 widget"}
+    try:
+        diag["cap-widget"] = len(driver.find_elements(By.CSS_SELECTOR, "cap-widget"))
+        iframes = driver.find_elements(By.TAG_NAME, "iframe")
+        diag["iframes"] = [
+            ((f.get_attribute("id") or "")[:16] + "@" + (f.get_attribute("src") or "")[:40])
+            for f in iframes
+        ][:4]
+    except Exception:
+        pass
+    logger_adapter.info(f"未出现 Cap 点击验证按钮，按原流程继续（诊断: {diag}）")
+    return False
 
 
 def save_cookies(driver, account_id):
@@ -2882,14 +2964,24 @@ def run_checkin(account_user=None, account_pwd=None, reuse_proxy=None, failed_pr
             logger_adapter.info("Cookie 已失效，使用账号密码登录")
             
             try:
-                username = wait.until(EC.visibility_of_element_located((By.NAME, 'login-field')))
-                password = wait.until(EC.visibility_of_element_located((By.NAME, 'login-password')))
-                username.send_keys(current_user)
-                password.send_keys(current_pwd)
-                # 填充账号密码可能触发 Vue 重渲染，按钮在填完后重新获取，避免引用失效
-                login_button = wait.until(EC.element_to_be_clickable((By.XPATH,
-                    '//*[@id="app"]/div[1]/div[1]/div/div[2]/fade/div/div/span/form/button')))
-                login_button.click()
+                # 表单元素在页面加载/样式生效时可能被 Vue 重渲染，读取后立刻操作会
+                # 抛 stale element；整段重试几次，超时仍交给外层超时分支处理
+                for attempt in range(3):
+                    try:
+                        username = wait.until(EC.visibility_of_element_located((By.NAME, 'login-field')))
+                        password = wait.until(EC.visibility_of_element_located((By.NAME, 'login-password')))
+                        username.send_keys(current_user)
+                        password.send_keys(current_pwd)
+                        # 填充账号密码可能触发 Vue 重渲染，按钮在填完后重新获取，避免引用失效
+                        login_button = wait.until(EC.element_to_be_clickable((By.XPATH,
+                            '//*[@id="app"]/div[1]/div[1]/div/div[2]/fade/div/div/span/form/button')))
+                        login_button.click()
+                        break
+                    except Exception as exc:
+                        if "stale" not in str(exc).lower() or attempt == 2:
+                            raise
+                        logger_adapter.warning("登录表单元素被重渲染，重试填写")
+                        time.sleep(1)
             except TimeoutException:
                 # 登录表单元素超时未找到：通常是代理太慢导致 JS bundle 没下载完，页面没渲染
                 logger_adapter.error("登录表单加载超时，疑似代理过慢导致页面未渲染完成")
@@ -3025,12 +3117,16 @@ def run_checkin(account_user=None, account_pwd=None, reuse_proxy=None, failed_pr
         # button.daily-check-in-task（文字“去签到/已完成”），点击后弹窗内再点
         # “500 积分”才触发验证码。旧结构保留兼容，避免页面灰度期间漏签。
         NEW_TASK_CSS = "button.daily-check-in-task"
+        # 按钮内主文案 span（XPath 的 /span[1]）：只有“去签到/每日签到 已完成”，
+        # 不含副文案与换行；前端结构变化取不到时回退整个按钮，避免漏签
+        NEW_TASK_TITLE_CSS = NEW_TASK_CSS + " > span:nth-of-type(1)"
         OLD_TASK_XPATH = ('//*[@id="app"]/div[1]/div[3]/div[2]/div/div/div[2]/div[2]/div'
                           '/div/div/div/div[1]/div//div/div[1]/div'
                           '[span[1][normalize-space(text())="每日签到"]]/span[2]')
 
         def locate_checkin_task():
-            for by, selector, is_new in ((By.CSS_SELECTOR, NEW_TASK_CSS, True),
+            for by, selector, is_new in ((By.CSS_SELECTOR, NEW_TASK_TITLE_CSS, True),
+                                         (By.CSS_SELECTOR, NEW_TASK_CSS, True),
                                          (By.XPATH, OLD_TASK_XPATH, False)):
                 try:
                     return WebDriverWait(driver, 8).until(
@@ -3051,7 +3147,13 @@ def run_checkin(account_user=None, account_pwd=None, reuse_proxy=None, failed_pr
             raise TimeoutException("未找到签到入口：新版按钮与旧版领取奖励均不存在")
 
         btn_text = earn.text.strip()
-        logger_adapter.info(f"签到入口（{'新版' if is_new_ui else '旧版'}）文字: [{btn_text}]")
+        logger_adapter.debug(f"签到入口原始文字: [{escape_log_text(btn_text)}]")
+
+        # 从按钮文案提取状态词（去签到/已完成/领取奖励），剔除“每日签到”标题等固定噪音；
+        # 没匹配到（前端改文案）时回退打印原文，避免日志丢信息
+        import re
+        status_match = re.search(r"去签到|已完成|领取奖励", btn_text)
+        btn_status = status_match.group(0) if status_match else escape_log_text(btn_text)
 
         captcha_done = False
 
@@ -3080,16 +3182,20 @@ def run_checkin(account_user=None, account_pwd=None, reuse_proxy=None, failed_pr
                 reward, reward_matched = pick_reward_button(driver, reward_choice, 15, logger_adapter)
                 if reward is None:
                     raise TimeoutException("签到弹窗里没有可用的奖励按钮")
-                reward_text = ""
+                reward_title = ""
                 try:
-                    reward_text = reward.text.strip()
+                    # 按钮首行是奖励主文案（如“500 积分”），次行起是说明文字，不进日志
+                    reward_title = reward.text.strip().splitlines()[0].strip()
                 except Exception:
                     pass
                 logger_adapter.info(
-                    f"点击签到奖励: [{reward_text}]（DAILY_REWARD={reward_choice}"
+                    f"选择签到奖励: {reward_title}（环境变量 DAILY_REWARD={reward_choice}"
                     f"{'' if reward_matched else '，未匹配已回退'}）"
                 )
                 reward.click()
+                # 雨云 2026-12 起 Cap 改为点击触发模式：点完奖励后需点击页面里的
+                # Cap 验证按钮才开始 PoW；隐形自动模式找不到按钮，按原流程走
+                click_cap_trigger(driver, 10, logger_adapter)
                 if wait_captcha_or_modal(driver, timeout) == "captcha":
                     logger_adapter.info("处理验证码")
                     solve_visible_captcha()
@@ -3115,11 +3221,12 @@ def run_checkin(account_user=None, account_pwd=None, reuse_proxy=None, failed_pr
                 time.sleep(3)
                 if is_new_ui:
                     try:
-                        status_text = driver.find_element(By.CSS_SELECTOR, ".daily-check-in__status").text.strip()
+                        status_text = driver.find_element(
+                            By.CSS_SELECTOR, ".daily-check-in__status").text.strip()
                     except Exception:
                         status_text = ""
                     if "已领取" in status_text:
-                        logger_adapter.info(f"签到确认成功（{status_text}）")
+                        logger_adapter.info(f"签到确认成功（{escape_log_text(status_text)}）")
                         break
                     try:
                         new_text = driver.find_element(By.CSS_SELECTOR, NEW_TASK_CSS).text.strip()
@@ -3130,14 +3237,14 @@ def run_checkin(account_user=None, account_pwd=None, reuse_proxy=None, failed_pr
                         break
                 else:
                     try:
-                        btn_text = driver.find_element(By.XPATH, OLD_TASK_XPATH).text.strip()
+                        btn_text = " ".join(driver.find_element(By.XPATH, OLD_TASK_XPATH).text.split())
                     except Exception:
                         btn_text = ""
                     if btn_text == "已完成":
                         logger_adapter.info("按钮已变为“已完成”，签到确认成功")
                         break
                     if btn_text != "领取奖励":
-                        logger_adapter.info(f"按钮显示“{btn_text}”，视为签到已完成")
+                        logger_adapter.info(f"按钮状态: [{escape_log_text(btn_text)}]，视为签到已完成")
                         break
 
                 if not captcha_done:
@@ -3158,7 +3265,15 @@ def run_checkin(account_user=None, account_pwd=None, reuse_proxy=None, failed_pr
                     raise TimeoutException("轮询 60 秒未确认签到完成（验证码未触发且未见已领取）")
                 logger_adapter.warning("轮询等待签到完成超时（60秒），验证码已通过，继续后续流程")
         else:
-            logger_adapter.info(f"今日已签到（按钮显示: {btn_text}）")
+            # 命中 已完成/已领取 才按已签到跳过；文案未识别说明前端变版、状态未知——
+            # 宁可失败重试并推送失败通知（吵闹但不会无声漏签），也不赌“它应该已签”。
+            # 雨云改版时：更新 re.search 的状态词正则和这里的关键词即可
+            if any(k in btn_text for k in ("已完成", "已领取")):
+                logger_adapter.info(f"今日已签到（按钮状态: {btn_status}）")
+            else:
+                raise TimeoutException(
+                    f"签到按钮文案无法识别: [{escape_log_text(btn_text)}]，无法判断是否已签到"
+                )
 
         
         # 积分节点路径也可能随改版调整，读不到不影响签到结果判定
@@ -3326,7 +3441,7 @@ if __name__ == "__main__":
 
     # 初始化日志（使用新的日志轮转功能）
     logger = setup_logging()
-    ver = "3.3"
+    ver = "3.4"
     logger.info("===================================================================")
     logger.info(f"🌧️ Rainyun-Qiandao v{ver} (Selenium)")
     logger.info("👨‍💻 Based on original project by: SerendipityR-2022")
