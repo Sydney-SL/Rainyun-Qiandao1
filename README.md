@@ -1,12 +1,12 @@
-# Rainyun-Qiandao-v3.4 (Selenium)
+# Rainyun-Qiandao-v3.5 (Selenium)
 
 **🐳 容器化部署，内置定时任务**
 
-**v3.4 版本更新！适配 Cap 点击验证（2026-12 改版），签到不再卡在等待**
+**v3.5 版本更新！修复 Docker 部署无法启动浏览器，新增 Server酱 / 企业微信 / 自定义 Webhook 推送**
 
 **雨云签到工具 容器化部署后可实现每日自动签到~**
 
-众所周知，雨云为了防止白嫖加入了TCaptcha验证码，但主包对JS逆向一窍不通，纯请求的方法便走不通了。
+众所周知，雨云为了防止白嫖加入了~~TCaptcha验证码~~**Cap 验证**，但主包对JS逆向一窍不通，纯请求的方法便走不通了。
 
 因此只能曲线救国，使用 **Selenium+OpenCV** 来模拟真人操作。
 
@@ -18,7 +18,7 @@
 2. ✅ GitHub Actions —— 支持利用 GitHub Actions 免费资源进行每日自动签到，无需服务器
 3. ✅ 宝塔面板 (BT Panel) / Linux 特殊虚拟主机运行 —— 提供 `script/run_bt.sh` 脚本，无需配置环境
 4. ✅ 多账号支持 —— 支持配置无限个账号并发签到（使用 `|` 分隔），各账号随机浏览器指纹，并发执行
-5. ✅ 多通道通知 —— 支持 PushPlus、WXPusher、钉钉、邮件等多种通知方式
+5. ✅ 多通道通知 —— 支持 PushPlus、WXPusher、钉钉、QQ 开放平台机器人、Server酱、企业微信群机器人、自定义 Webhook 和邮件
 6. ✅ 代理 IP 池 —— 支持配置 HTTP 代理，防止因 IP 封锁导致的签到失败
 7. ✅ 智能截图 —— 签到成功/失败自动截图并压缩上传，不仅有图有真相，还节省流量
 8. ✅ 拦截自动代理 —— 动态探测 `app.rainyun.com` 可达性，被拦截时自动抓取国内免费代理绕过（无需手动配置，直连可达时优先直连，覆盖海外 Actions、海外/国内 VPS、Docker 等所有环境）
@@ -55,41 +55,76 @@ Linux/Mac:
 cp .env.example .env
 ```
 
-编辑 `.env` 文件，根据里面的提示填入你的雨云账号和密码，多个账号/密码之间请使用竖线 | 分隔
+编辑 `.env` 的雨云账号配置，填写账号、密码和可选的通知备注。多账号用 `|` 分隔。
 
 <details>
 <summary>📋 <b>完整参数列表（点击展开）</b></summary>
 
-#### 🔐 雨云登录凭据（必填）
+#### 🔐 雨云账号配置
 
-| 变量名               | 说明                         | 示例                           |
-| -------------------- | ---------------------------- | ------------------------------ |
-| `RAINYUN_USERNAME` | 雨云账号，多账号用`\|` 分隔 | `user1@qq.com\|user2@163.com` |
-| `RAINYUN_PASSWORD` | 对应密码，多账号用`\|` 分隔 | `pass1\|pass2`                |
+| 变量名 | 说明 | 示例 |
+| --- | --- | --- |
+| `RAINYUN_USERNAME` | 雨云账号（必填），多账号用 `\|` 分隔 | `user1@qq.com\|user2@163.com` |
+| `RAINYUN_PASSWORD` | 对应密码（必填），按账号顺序用 `\|` 分隔 | `pass1\|pass2` |
+| `RAINYUN_ACCOUNT_LABELS` | 通知中的账号备注（可选），按账号顺序用 `\|` 分隔 | `账号1\|账号2` |
+
+备注留空时，通知显示雨云账号本身。
+
+使用 GitHub Actions 每日签到时，可在仓库 Secrets 中添加 `RAINYUN_ACCOUNT_LABELS`。手动触发时若输入了测试凭据，推送显示测试账号。
 
 #### 📢 通知渠道配置（可选，至少配一个才能收到推送）
 
-| 变量名                    | 说明                                                     | 备注                           |
-| ------------------------- | -------------------------------------------------------- | ------------------------------ |
-| `PUSHPLUS_TOKEN`        | [PushPlus](http://www.pushplus.plus/) Token               | 实名用户 2 万字 / 会员 10 万字 |
-| `WXPUSHER_APP_TOKEN`    | [WXPusher](http://wxpusher.zjiecode.com/admin/) App Token | 限制 4 万字                    |
-| `WXPUSHER_UIDS`         | WXPusher 接收者 UID，多个用`,` 分隔                    | 个人标识                       |
-| `WXPUSHER_TOPIC_IDS`    | WXPusher 主题 ID，多个用`,` 分隔                       | 群发标识                       |
-| `DINGTALK_ACCESS_TOKEN` | 钉钉机器人 Access Token                                  | 限制约 2 万字                  |
-| `DINGTALK_SECRET`       | 钉钉机器人加签密钥                                       | 可选                           |
-| `SMTP_HOST`             | SMTP 服务器地址                                          | 如`smtp.qq.com`              |
-| `SMTP_PORT`             | SMTP 端口                                                | `465`(SSL) 或 `587`(TLS)   |
-| `SMTP_USER`             | SMTP 登录用户名                                          |                                |
-| `SMTP_PASS`             | SMTP 授权码                                              | 不是登录密码                   |
-| `SMTP_TO`               | 收件人邮箱                                               | 不填则默认发给第一个签到账号   |
+| 变量名 | 说明 |
+| --- | --- |
+| `PUSHPLUS_TOKEN` | [PushPlus](http://www.pushplus.plus/) Token |
+| `WXPUSHER_APP_TOKEN` | [WXPusher](http://wxpusher.zjiecode.com/admin/) App Token |
+| `WXPUSHER_UIDS` / `WXPUSHER_TOPIC_IDS` | WXPusher 接收者 UID / 主题 ID，多个用 `,` 分隔 |
+| `DINGTALK_ACCESS_TOKEN` / `DINGTALK_SECRET` | 钉钉机器人 Access Token / 加签密钥（密钥可选） |
+| `QQ_BOT_APP_ID` / `QQ_BOT_CLIENT_SECRET` | QQ 开放平台机器人 AppID / AppSecret |
+| `QQ_BOT_GROUP_OPENID` / `QQ_BOT_USER_OPENID` | QQ 群聊 / 单聊 OpenID，至少填一项 |
+| `SERVERCHAN_SENDKEY` | [Server酱](https://sct.ftqq.com/) SendKey |
+| `WECOM_BOT_KEY` | 企业微信群机器人 Webhook 地址里的 `key` 参数 |
+| `WEBHOOK_URL` | 自定义 Webhook 地址，支持 `$title`、`$content`、`$markdown` |
+| `WEBHOOK_METHOD` / `WEBHOOK_CONTENT_TYPE` | 请求方法 / 内容类型，默认 `POST` / `application/json` |
+| `WEBHOOK_HEADERS` / `WEBHOOK_BODY` | 请求头 / 请求体模板，均可选 |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_TO` | 邮件（SMTP）配置，`SMTP_TO` 不填默认发给第一个签到账号 |
 
-> **关于推送内容超长**：当推送内容超过渠道字符限制时，程序会自动降级：完整报告 → 无截图报告 → 精简摘要，**无需手动处理**。PushPlus 还会先按 10 万字（会员）尝试，失败后自动降级到 2 万字（实名）重试。
+> **关于推送内容超长**：HTML 推送超限时会依次尝试无截图报告和精简摘要。PushPlus 会先按 10 万字（会员）尝试，失败后自动按 2 万字（实名）限额重试。
+
+<details>
+<summary>📖 <b>各渠道配置说明（点击展开）</b></summary>
+
+各渠道内容上限：PushPlus 实名 2 万字 / 会员 10 万字，WXPusher 4 万字，钉钉约 2 万字，企业微信 4096 字节，Server酱较宽松。超限时自动降级到无截图报告或精简摘要。
+
+##### QQ 开放平台机器人
+
+1. 在 QQ 开放平台创建机器人，从管理后台取得 AppID 和 AppSecret。 [QQ 开放平台](https://q.qq.com/)
+2. 通过机器人的 Webhook 或 WebSocket 事件获取接收方 OpenID。群聊通知需要先将机器人加到目标群，在群里 @ 机器人，从事件数据 `d.group_openid` 取值。单聊通知需要先与机器人建立好友关系并发送消息，从事件数据 `d.author.user_openid` 取值。 [群聊事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_at_message_create.html) · [单聊事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html)
+3. 如果机器人设置了 IP 白名单，将运行签到任务的公网出口 IPv4 加入白名单。使用 GitHub Actions 时，可选择具有固定出口的自托管运行器。 [QQ 开发基础设置](https://bot.q.qq.com/wiki/#_8-2-服务器-ip-白名单)
+4. 自建部署把以上变量填入 `.env`（直接运行脚本时，请将变量导入进程环境），GitHub Actions 则在仓库中添加同名 Secrets。签到结束后，机器人会主动发送 Markdown 签到报告，内容过长时会改发精简报告或摘要。接收端需要允许机器人主动发送。 [消息收发规则](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html) · [Markdown 消息](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/markdown.html)
+
+QQ 按 `SCREENSHOT_MODE` 选取截图，上传到机器人素材后嵌入同一条报告。默认仅附上失败账号的截图。上传失败或消息长度不足时，报告会省略对应截图。发送结束后，程序会清理本次上传的素材以释放配额，已发送的截图仍可查看。 [QQ 素材管理](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/material-management.html)
+
+##### Server酱
+
+到 [Server酱](https://sct.ftqq.com/) 获取 SendKey 填入 `SERVERCHAN_SENDKEY` 即可，程序按前缀自动选择端点：`SCT` 开头走 `sctapi.ftqq.com`，`sctp` 开头走 `push.ft07.com`。标题会按接口要求去掉换行并截断到 32 字符，正文发送 Markdown 报告。免费版每天 5 条额度。 [接口文档](https://sct.ftqq.com/docs/integrations/python/)
+
+##### 企业微信群机器人
+
+在企业微信群里添加群机器人，复制 Webhook 地址里 `key=` 后面的值填入 `WECOM_BOT_KEY`。程序使用 `markdown_v2` 消息类型（支持标题、列表、分割线、表格，与报告语法一致），内容上限 4096 字节，超长时自动降级到精简报告或摘要；企业微信客户端 4.1.36 以下会把 `markdown_v2` 显示为纯文本。每个机器人每分钟最多 20 条。 [消息推送配置说明](https://developer.work.weixin.qq.com/document/path/91770)
+
+##### 自定义 Webhook
+
+`WEBHOOK_URL` 与 `WEBHOOK_BODY` 都支持三个占位符：`$title`（标题）、`$content`（纯文本摘要）、`$markdown`（Markdown 报告）。URL 里的占位符按 URL 编码替换，请求体里的按 `WEBHOOK_CONTENT_TYPE` 转义（JSON 转义 / 表单 URL 编码 / 原样）。请求头可写 JSON 对象或每行一个 `Key: Value`；不填 `WEBHOOK_BODY` 时发送 `{"title": ..., "content": ...}`。HTTP 2xx 视为发送成功。
+
+</details>
 
 #### ⚙️ 运行参数（可选）
 
 | 变量名                  | 说明                             | 默认值    |
 | ----------------------- | -------------------------------- | --------- |
-| `SCHEDULE_TIME`       | 定时执行时间（仅 schedule 模式） | `08:00` |
+| `SCHEDULE_TIME`       | 内置调度器每日签到时间           | `08:00` |
+| `SCHEDULE_JITTER`    | 每日签到的随机延迟上限（分钟），在 `SCHEDULE_TIME` 基础上随机延后，设 `0` 关闭 | `15` |
 | `DEBUG`               | 开启调试日志                     | `false` |
 | `MAX_DELAY`           | 多账号错峰启动最大随机延时（秒） | `15`    |
 | `MAX_WORKERS`         | 最大并发线程数（内存小的 VPS 建议 `1`；Docker compose 默认 `1`） | `3`     |
@@ -122,14 +157,16 @@ cp .env.example .env
 
 #### 模式一：使用Docker定时运行（推荐）
 
-适合长期部署，程序会持续运行，并在每天指定时间（默认08:00）自动执行签到。
+适合长期部署，程序会持续运行，启动后随机延迟 1-5 分钟执行首次签到，之后每天在指定时间（默认08:00）基础上随机延迟 0-15 分钟自动执行。镜像会自行启动 Xvfb 虚拟显示，供有头 Chrome 使用。
+
+升级到新版本后需要重新构建镜像，否则仍在运行旧镜像：`sudo docker compose up -d --build`
 
 ```bash
 # 启动定时服务
-sudo docker compose up -d rainyun-schedule
+sudo docker compose up -d
 
 # 查看实时日志
-sudo docker compose logs -f rainyun-schedule
+sudo docker compose logs -f
 
 # 停止服务
 sudo docker compose down
@@ -274,6 +311,21 @@ http://192.168.1.1:8080
 
 ## 更新日志
 
+### 2026-12-07 (v3.5)
+
+- 修复 Docker 部署无法启动浏览器：v3.3 起 `CLEAN_BROWSER` 默认开启后，Docker 镜像实际跑不起来——基础镜像启动 Xvfb 的 `entry_point.sh` 挂在 `Cmd` 上，被 Dockerfile 的 `CMD ["python3", "rainyun.py"]` 整段覆盖，容器内没有 X server，有头 Chrome 直接启动失败；镜像里的 `DISPLAY=:99` 又让脚本跳过告警，所以失败没有任何提示。现改为镜像自行启动 Xvfb 并等它就绪后再运行脚本，不依赖 `init` 进程转发信号。**Docker 用户升级需重新构建镜像**：`sudo docker compose up -d --build`
+- 新增推送渠道：Server酱（`SERVERCHAN_SENDKEY`，按 SendKey 前缀自动选择 Turbo / Server酱³ 端点）、企业微信群机器人（`WECOM_BOT_KEY`，`markdown_v2` 消息，上限 4096 字节）、自定义 Webhook（`WEBHOOK_URL`，支持 `$title` / `$content` / `$markdown` 占位符）
+- 新增 QQ 开放平台机器人推送（`QQ_BOT_*`）：发送 Markdown 报告，可附截图（上传到 QQ 素材库），群聊与单聊可同时发送
+- 新增通知账号备注 `RAINYUN_ACCOUNT_LABELS`，按账号顺序用 `|` 分隔；留空时通知显示雨云账号本身
+- 定时模式改为启动后随机延迟 1-5 分钟执行首次签到，每日定时在 `SCHEDULE_TIME` 基础上随机延迟 0-15 分钟（`SCHEDULE_JITTER` 可调，设 `0` 关闭），避免每天固定时刻触发
+- 恢复 `docker-compose` 的 `rainyun-once` 单次运行服务：`sudo docker compose --profile once up rainyun-once`
+- 通知报告里的账号名做 HTML / Markdown 转义，备注含特殊字符也不会破坏排版
+- 同步上游 workflow：合并或推送失败不再静默跳过（标红并通知）；上游历史被重写导致无共同祖先时给出明确报错与手动命令；合并后仍与上游有差异时列出未合入的改动；本地提交都已包含在上游时按 patch-id 自动对齐；手动触发可勾选 `force_sync` 强制对齐
+- 感谢 @qiuxtao 在 [PR #8](https://github.com/LeapYa/Rainyun-Qiandao/pull/8) 贡献 Docker 虚拟显示问题的定位、QQ 机器人推送与账号备注
+
+<details>
+<summary>📜 历史更新日志（v3.4 及更早，点击展开）</summary>
+
 ### 2026-12-01 (v3.4)
 
 - 2026-12-01 起，雨云 Cap 从隐形自动验证改为点击触发：点完“500 积分”后需点击页面里的验证按钮才开始 PoW 计算。脚本自动定位 `<cap-widget>` 自定义元素，在其 shadow DOM 内点击 `.captcha-trigger` 触发按钮；找不到按钮时按原流程继续，两种模式与灰度环境都能跑
@@ -302,9 +354,6 @@ http://192.168.1.1:8080
 - 修复雨云积分任务改版导致的签到失败：每日签到由 `<a>领取奖励</a>` 改为 `button.daily-check-in-task`（文字“去签到 / 已完成”），点击后需在弹窗内再点“500 积分”才触发验证码。新版按“点任务按钮 → 点弹窗奖励 → 识别验证码 → 等待已领取”执行，旧结构继续兼容，页面灰度期间不漏签
 - 修复改版后积分节点读取失败被误判为签到失败：积分读不到时记 0 并继续，签到结果以按钮/弹窗状态为准
 - 验证码轮询不再只依赖旧版 `div#t_verify` 加载框，改为检测实际可见的验证码 iframe，兼容慢网络下弹窗迟到
-
-<details>
-<summary>📜 历史更新日志（v3.1 及更早，点击展开）</summary>
 
 ### 2026-09-24 (v3.1)
 
@@ -427,9 +476,21 @@ GitHub 对 Fork 仓库的定时任务有限制，需要手动激活：
 
 v3.1 起不需要。仓库内置「同步上游仓库」workflow，每天北京时间 6:30 自动检查上游并合并更新到你的 Fork（你本地的修改在冲突时优先保留）。唯一的例外：v3.1 之前 Fork 的老仓库还没有这个 workflow，需手动 Sync fork 一次把 v3.1 拉下来，之后即全自动。
 
+需要知道的几点：
+
+- Fork 出来的仓库 workflow 默认是禁用的，要到 Actions 页面点一次 **Enable** 才会开始同步。
+- 本地提交如果都已包含在上游（按 patch-id 判定），且工作树与上游完全一致，workflow 会直接对齐上游，不需要手动操作；此时只重写历史，不会改动任何文件内容。
+- 本地分叉提交的作者如果全部来自上游（说明本地没有你自己的改动，只是持有上游旧版本），也会对齐到上游并给出警告；如果作者是你自己，则保留本地改动、只合并上游更新。
+- 「冲突时优先保留本地」意味着上游对同一处代码的修复合不进你的 Fork：同步会显示成功，但你运行的仍是自己那一版，此时 workflow 会列出没合进来的上游改动。
+- 如果你的 PR 被上游 squash 合并，你的提交不会出现在上游历史里，之后同步无法快进、只能走冲突保留本地那条路，上游后续改动同样可能合不进来。
+- 上游历史被重写过的老 Fork 与上游没有共同祖先，同步会直接失败，并在日志里给出两种手动处理命令。
+- 自动合并或推送失败时 workflow 会标红并给你发邮件（见 Actions 页面），不会静默跳过。
+
+同步失败、或想彻底对齐上游时，到 Actions 页面手动触发「同步上游仓库」并勾选 **force_sync**：会丢弃本地 main 的所有改动、强制对齐上游，有本地修改请先备份。
+
 ### Q: 点了「500 积分」后一直停在弹窗 / 日志显示“等待签到完成中...”？
 
-雨云签到已改用 Cap 验证码，Cap 会检测 Selenium 的 `cdc_`、`navigator.webdriver` 以及 stealth/指纹篡改。`CLEAN_BROWSER` 默认开启（Docker 与 Actions 内置 Xvfb 有头环境），无需设置；VPS/青龙等无桌面 Linux 只需用 `xvfb-run` 运行。旧模式（headless + stealth + 指纹）已无法通过 Cap，该变量仅在调试对比时设为 `false`。
+雨云签到已改用 Cap 验证码，Cap 会检测 Selenium 的 `cdc_`、`navigator.webdriver` 以及 stealth/指纹篡改。`CLEAN_BROWSER` 默认开启（Docker 镜像自行启动 Xvfb，Actions 用 `xvfb-run`），无需设置；VPS/青龙等无桌面 Linux 只需用 `xvfb-run` 运行。旧模式（headless + stealth + 指纹）已无法通过 Cap，该变量仅在调试对比时设为 `false`。
 
 ## 致谢
 
@@ -438,6 +499,8 @@ v3.1 起不需要。仓库内置「同步上游仓库」workflow，每天北京�
 验证码识别模块（ICR）移植自上游仓库，其思路源自 [RainyunCheckIn@FalseHappiness](https://github.com/FalseHappiness/RainyunCheckIn)，在此一并感谢。
 
 每日签到奖励选择功能（`DAILY_REWARD`）由 [@3259006402](https://github.com/3259006402) 在 [PR #4](https://github.com/LeapYa/Rainyun-Qiandao/pull/4) 贡献，感谢其提交。
+
+Docker 容器内缺少 X server 的根因定位（基础镜像启动 Xvfb 的 `entry_point.sh` 挂在 Cmd 上，被 Dockerfile 的 CMD 覆盖）、QQ 开放平台机器人推送（`QQBotProvider`，含截图上传与素材清理）、通知账号备注（`RAINYUN_ACCOUNT_LABELS`）及报告内容的 HTML/Markdown 转义，由 [@qiuxtao](https://github.com/qiuxtao) 在 [PR #8](https://github.com/LeapYa/Rainyun-Qiandao/pull/8) 贡献，感谢其提交。
 
 > [!NOTE]
 > **免责声明与致谢**
